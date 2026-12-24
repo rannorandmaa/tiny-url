@@ -2,6 +2,16 @@
 
 Date: 2026-12-24 · Method: full source audit (`server.js`, `k8s.yaml`, git history) + ~7,000 live requests over HTTP/1.1 and HTTP/2 (routing probes, timing analysis, enumeration sampler, smuggling probes, secret-leak check).
 
+## Status after fixes (2026-12-24)
+
+Sections 1-3 and the TL;DR describe the app as it was assessed, before these fixes. Commit `dcc5a92` is deployed and changes the following:
+
+- **Finding 1, rate limiting: fixed, with a caveat.** The Ingress now allows about 10 requests per second and 10 connections. In a live burst of 200 requests, 113 were rejected with 503. ingress-nginx does not see real client IPs on this cluster, so all visitors share one limit: guessing is throttled overall, but one busy client can block the others. Accepted for private use.
+- **Finding 2, code entropy: fixed for new links.** New codes are 10 characters from `a-z0-9` (36^10, ~51.7 bits). Existing 8-letter codes still work and keep their ~37.6 bits. Codes still never expire and there is still no revoke API.
+- **Findings 3-8: unchanged**, including the missing HSTS header.
+
+At 10 req/s, finding any one of 100 new codes would take over 100,000 years on average.
+
 ## TL;DR
 
 - **The token is not breakable.** 48 hex chars (192 bits if generated as the README says), compared as SHA-256 digests with `timingSafeEqual` — no timing or length oracle (verified empirically). Brute force is ~10^17 years even with zero rate limiting.
@@ -56,40 +66,46 @@ Date: 2026-12-24 · Method: full source audit (`server.js`, `k8s.yaml`, git hist
 
 ## 4. Findings & recommendations
 
-| # | Severity | Finding | Fix |
-|---|---|---|---|
-| 1 | Medium | **No rate limiting** on the 302/404 oracle (or anywhere) → code harvesting + connection DoS | ingress annotations (below); optionally CrowdSec/fail2ban on ingress logs. Note per-IP limits don't stop distributed guessing — they raise cost |
-| 2 | Medium | **Code entropy 37.6 bits, lowercase-only, permanent, no revocation** | generate 10–12 chars or base62 (62^10 ≈ 59.5 bits); widen lookup regex to `[a-z0-9]{8,12}` (old links keep working); consider token-gated DELETE or TTL |
-| 3 | Low-Med | **Open redirect / phishing on ranno.cc** (token-gated, by design) — a leaked token = permanent phishing host on a trusted domain | accept, or add optional per-link allowlist; keep `token-post.txt` off sync/backups |
-| 4 | Low | **ConfigMap exhaustion DoS** (token-gated): ~1 MB / ~10k links; when full every new link 500s until manual cleanup; saves serialize through one k8s PATCH each | alert at ~80% ConfigMap size; plan for a real store if it grows |
-| 5 | Low | **Dedup membership oracle with token**: existing URL → instant response, new URL → slow PATCH (plus stable codes) | informational |
-| 6 | Info | **No HSTS** | add `Strict-Transport-Security` via annotation/snippet |
-| 7 | Info | **Availability**: 1 replica + Recreate strategy = short outage per deploy; manual ConfigMap edits need restart; single token, no rotation overlap | documented tradeoffs; accept or move to a DB |
-| 8 | Info | No click audit beyond ingress access logs | fine for now |
+| # | Severity | Status | Finding | Fix |
+|---|---|---|---|---|
+| 1 | Medium | Fixed (shared limit) | **No rate limiting** on the 302/404 oracle (or anywhere) → code harvesting + connection DoS | ingress annotations (below); optionally CrowdSec/fail2ban on ingress logs. Note per-IP limits don't stop distributed guessing — they raise cost |
+| 2 | Medium | Partly fixed: new codes longer; no revocation or expiry | **Code entropy 37.6 bits, lowercase-only, permanent, no revocation** | generate 10–12 chars or base62 (62^10 ≈ 59.5 bits); widen lookup regex to `[a-z0-9]{8,12}` (old links keep working); consider token-gated DELETE or TTL |
+| 3 | Low-Med | Open (by design) | **Open redirect / phishing on ranno.cc** (token-gated, by design) — a leaked token = permanent phishing host on a trusted domain | accept, or add optional per-link allowlist; keep `token-post.txt` off sync/backups |
+| 4 | Low | Open | **ConfigMap exhaustion DoS** (token-gated): ~1 MB / ~10k links; when full every new link 500s until manual cleanup; saves serialize through one k8s PATCH each | alert at ~80% ConfigMap size; plan for a real store if it grows |
+| 5 | Low | Informational | **Dedup membership oracle with token**: existing URL → instant response, new URL → slow PATCH (plus stable codes) | informational |
+| 6 | Info | Open | **No HSTS** | add `Strict-Transport-Security` via annotation/snippet |
+| 7 | Info | Accepted | **Availability**: 1 replica + Recreate strategy = short outage per deploy; manual ConfigMap edits need restart; single token, no rotation overlap | documented tradeoffs; accept or move to a DB |
+| 8 | Info | Accepted | No click audit beyond ingress access logs | fine for now |
 
-### Suggested k8s.yaml change (findings 1, 6)
+### Applied k8s.yaml change (finding 1)
 
 ```yaml
-metadata:
-  annotations:
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/limit-rps: "10"        # per source IP; generous for humans
-    nginx.ingress.kubernetes.io/limit-connections: "10"
-    nginx.ingress.kubernetes.io/configuration-snippet: |
-      add_header Strict-Transport-Security "max-age=31536000" always;
+nginx.ingress.kubernetes.io/limit-rps: "10"
+nginx.ingress.kubernetes.io/limit-connections: "10"
 ```
 
-### Suggested server.js change (finding 2, optional)
+To make the limit apply per client, pass real client IPs to ingress-nginx, for example with PROXY protocol on both the load balancer and the controller.
+
+### Applied server.js change (finding 2)
 
 ```js
-const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";      // base62
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const newCode = () =>
-  Array.from({ length: 10 }, () => ALPHABET[randomInt(62)]).join("");
-// and widen the lookup:
-const code = /^\/tiny\/([a-z0-9]{8,12})$/.exec(path)?.[1];
+  Array.from({ length: 10 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
+// lookup: new 10-character codes, plus the older 8-letter ones
+const code = /^\/tiny\/([a-z0-9]{10}|[a-z]{8})$/.exec(path)?.[1];
 ```
 
-Existing 8-letter links keep resolving because the regex still accepts them.
+An earlier version of this report suggested `randomInt(62)` with this 36-character alphabet, which would have produced codes that were too short. The applied code does not have that problem.
+
+### Suggested change, not applied (finding 6)
+
+This needs snippet annotations to be allowed in ingress-nginx, and the header affects all of `ranno.cc`, not only `/tiny`.
+
+```yaml
+nginx.ingress.kubernetes.io/configuration-snippet: |
+  add_header Strict-Transport-Security "max-age=31536000" always;
+```
 
 ## 5. What's genuinely good
 
