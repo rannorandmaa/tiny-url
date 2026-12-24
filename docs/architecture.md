@@ -27,14 +27,14 @@ flowchart LR
 1. Check the `Authorization: Bearer <token>` header.
 2. Normalize the URL: trim it, add `http://` if it has no scheme, and accept only `http` and `https`.
 3. If the URL is already saved, return its existing code.
-4. Otherwise pick 8 random lowercase letters that are not in use, and patch the ConfigMap.
+4. Otherwise pick 10 random lowercase letters and digits that are not in use, and patch the ConfigMap.
 5. Add the link to memory and return it. A link is never returned before it is saved.
 
 Saves run one at a time, so simultaneous posts of the same URL get the same code.
 
 ### Opening a link
 
-The code is looked up in memory. The Kubernetes API is not involved, so existing links keep working if it is briefly unavailable.
+The code is looked up in memory. Codes have 10 characters; 8-letter codes from older versions still work. The Kubernetes API is not involved, so existing links keep working if it is briefly unavailable.
 
 ## Startup
 
@@ -60,6 +60,7 @@ Everything is in the `tiny-url` namespace.
 - **ConfigMap instead of a database:** it costs nothing and needs no volume, but holds at most 1 MB, roughly 10,000 links of typical length. When it is full, new links fail with `500` and existing ones keep working.
 - **One replica:** each pod has its own copy of the links in memory, so a second pod would not see links created by the first. For the same reason the old pod stops before the new one starts, which causes a short outage on each deploy.
 - **Manual edits need a restart:** the ConfigMap is only read at startup.
+- **Requests are rate limited:** anyone who guesses a code can open its link, so the Ingress allows about 10 requests per second (with short bursts) and 10 connections per IP, and answers `503` above that. If ingress-nginx does not see real client IPs, as behind a load balancer without PROXY protocol, all visitors share one limit. That is acceptable for private use, but one busy client can then block the others.
 - **A token is required to create links:** an open shortener would let anyone hide spam or phishing links behind the domain.
 
 ## Configuration

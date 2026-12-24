@@ -113,6 +113,10 @@ metadata:
   namespace: tiny-url
   annotations:
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # Slows down guessing of codes. Excess requests get a 503. Counted per IP that
+    # ingress-nginx sees: shared by all visitors if real client IPs are not passed on.
+    nginx.ingress.kubernetes.io/limit-rps: "10"
+    nginx.ingress.kubernetes.io/limit-connections: "10"
 spec:
   ingressClassName: nginx
   rules:

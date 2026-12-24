@@ -3,7 +3,7 @@
 A small self-hosted URL shortener for Kubernetes. Post a URL, get back a short link:
 
 ```
-123.123.123.123  ->  https://ranno.cc/tiny/kjelnecr
+123.123.123.123  ->  https://ranno.cc/tiny/k7jeln2ecr
 ```
 
 It is one Node.js file with no dependencies, runs on the stock `node:24-alpine` image (nothing to build), and stores links in a ConfigMap (no database or volume).
@@ -36,7 +36,8 @@ curl -H "Authorization: Bearer $TOKEN" --data-raw "https://example.com/some/long
 ```
 
 - Opening a short link needs no token.
-- Codes are 8 random lowercase letters. The same URL always gets the same code.
+- Codes are 10 random lowercase letters and digits. Older 8-letter codes keep working. The same URL always gets the same code.
+- Requests are limited to about 10 per second (`limit-rps` in `k8s.yaml`). All visitors share this limit unless ingress-nginx sees real client IPs.
 - `http://` is added if the URL has no scheme. Only `http` and `https` URLs are accepted.
 
 ## Links

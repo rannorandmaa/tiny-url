@@ -37,8 +37,9 @@ const sha = (s) => createHash("sha256").update(s).digest();
 const authorized = (req) =>
   timingSafeEqual(sha(req.headers.authorization ?? ""), sha(`Bearer ${TOKEN}`));
 
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const newCode = () =>
-  Array.from({ length: 8 }, () => String.fromCharCode(97 + randomInt(26))).join("");
+  Array.from({ length: 10 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
 
 // "123.123.123.123" -> "http://123.123.123.123/"; null if it is not a web address
 function normalize(input) {
@@ -95,7 +96,8 @@ async function handle(req, res) {
     return url ? send(201, `${BASE_URL}/${await shorten(url)}`) : send(400, "invalid url");
   }
 
-  const code = /^\/tiny\/([a-z]{8})$/.exec(path)?.[1];
+  // Links created before codes were made longer have 8 letters.
+  const code = /^\/tiny\/([a-z0-9]{10}|[a-z]{8})$/.exec(path)?.[1];
   if (code && ["GET", "HEAD"].includes(req.method)) {
     const url = urlByCode.get(code);
     if (url) return send(302, url, { Location: url });

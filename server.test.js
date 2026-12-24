@@ -99,13 +99,13 @@ async function startApp(t, k8s) {
 
 const codeOf = (res) => res.text.split("/").pop();
 
-test("creates an 8 letter link, saves it and redirects", async (t) => {
+test("creates a 10 character link, saves it and redirects", async (t) => {
   const k8s = await fakeKubernetes(t);
   const app = await startApp(t, k8s);
 
   const created = await app.post("123.123.123.123");
   assert.equal(created.status, 201);
-  assert.match(created.text, /^https:\/\/short\.test\/tiny\/[a-z]{8}$/);
+  assert.match(created.text, /^https:\/\/short\.test\/tiny\/[a-z0-9]{10}$/);
   assert.deepEqual(k8s.data, { [codeOf(created)]: "http://123.123.123.123/" });
 
   for (const method of ["GET", "HEAD"]) {
@@ -164,7 +164,7 @@ test("reuses the code for the same URL, even when posted at once", async (t) => 
 
 test("returns 404 for unknown paths and codes", async (t) => {
   const app = await startApp(t, await fakeKubernetes(t, { abcdefgh: "https://example.com/" }));
-  for (const urlPath of ["/", "/tiny", "/tiny/", "/tiny/aaaaaaaa", "/tiny/abc", "/tiny/ABCDEFGH", "/tiny/abcdefgh/x", "/tinyabcdefgh"]) {
+  for (const urlPath of ["/", "/tiny", "/tiny/", "/tiny/aaaaaaaa", "/tiny/abc", "/tiny/abcdefg1", "/tiny/abcdefghi", "/tiny/abcdefgh01", "/tiny/abcdefgh012", "/tiny/ABCDEFGH", "/tiny/abcdefgh/x", "/tinyabcdefgh"]) {
     assert.equal((await app.request(urlPath)).status, 404, urlPath);
   }
   assert.equal((await app.request("/tiny/abcdefgh", { method: "DELETE" })).status, 404);
