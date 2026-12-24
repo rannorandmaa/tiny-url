@@ -52,6 +52,16 @@ kubectl get configmap tiny-url-links -n tiny-url -o yaml
 - `kubectl delete -k .` deletes the links too.
 - Keep `replicas: 1`, because each pod keeps its own copy of the links in memory.
 
+## Test
+
+With Node.js 24 installed, run this in the project folder:
+
+```sh
+npm test
+```
+
+The tests start the app against a fake Kubernetes API, so they need no cluster, token or `npm install`. The run also measures code coverage of `server.js` and fails if it is below 95%.
+
 ## License
 
 [MIT](LICENSE)
