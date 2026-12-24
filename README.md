@@ -62,6 +62,11 @@ npm test
 
 The tests start the app against a fake Kubernetes API, so they need no cluster, token or `npm install`. The run also measures code coverage of `server.js` and fails if it is below 95%.
 
+## Documentation
+
+- [Architecture](docs/architecture.md): how the app and its Kubernetes objects work
+- [Testing](docs/testing.md): running the tests and validating coverage
+
 ## License
 
 [MIT](LICENSE)
