@@ -1,0 +1,127 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tiny-url
+---
+# The app stores links here. No "data" field on purpose: that way
+# "kubectl apply" leaves the saved links alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tiny-url-links
+  namespace: tiny-url
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tiny-url
+  namespace: tiny-url
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tiny-url
+  namespace: tiny-url
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [tiny-url-links]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tiny-url
+  namespace: tiny-url
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tiny-url
+subjects:
+  - kind: ServiceAccount
+    name: tiny-url
+    namespace: tiny-url
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tiny-url
+  namespace: tiny-url
+spec:
+  replicas: 1 # links are cached in memory: keep at 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: tiny-url }
+  template:
+    metadata:
+      labels: { app: tiny-url }
+    spec:
+      serviceAccountName: tiny-url
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: tiny-url
+          image: node:24-alpine
+          command: [node, /app/server.js]
+          env:
+            - name: TOKEN
+              valueFrom:
+                secretKeyRef: { name: tiny-url, key: token }
+            - name: NODE_EXTRA_CA_CERTS # trust the Kubernetes API
+              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 15
+          resources:
+            requests: { cpu: 10m, memory: 48Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: app, mountPath: /app }
+      volumes:
+        - name: app
+          configMap: { name: tiny-url-app }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tiny-url
+  namespace: tiny-url
+spec:
+  selector: { app: tiny-url }
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+# TLS for ranno.cc comes from the existing app-ingress in the default namespace.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tiny-url
+  namespace: tiny-url
+  annotations:
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: ranno.cc
+      http:
+        paths:
+          - path: /tiny
+            pathType: Prefix
+            backend:
+              service:
+                name: tiny-url
+                port: { number: 80 }

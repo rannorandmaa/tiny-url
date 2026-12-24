@@ -1,0 +1,7 @@
+resources:
+  - k8s.yaml
+configMapGenerator:
+  - name: tiny-url-app
+    namespace: tiny-url
+    files:
+      - server.js
